@@ -172,4 +172,43 @@ static inline int pw_world_ground_height_at(const PwWorld *world, int world_x, i
     return pw_ground_height_at(&world->chunks[idx], local_x, local_z, out_y);
 }
 
+/* ---- CONSTRUCT level (card #484) ----
+ * SHANKPIT's "CONSTRUCT" level (assets/tyler_levels/construct.json: a flat ground plane, one 2x2x2 "mecha cube"
+ * at the origin, a spawner at (4,_,0)) as a PAPERCRAFT level -- no worldapi needed. Same PwWorld shape the city
+ * uses, so the server's ground-height/spawn logic and the client's cube renderer work unchanged. Clipped to
+ * the fixed 3x3 chunk grid: the slab is 48x48 (world x/z -16..31), SHANKPIT's original is 60x60 (growing the
+ * grid would also grow the city fetch, so it is left alone). Slab = one block layer at Y 64 (stand on Y 65,
+ * the same standing height as the city's own ground); cube = world x/z 0..1, Y 65..66.
+ * Block ids: 1 = ground, 2 = cube (the client renders geometry only, ids are not read yet). */
+#define PC_LEVEL_CITY      0
+#define PC_LEVEL_CONSTRUCT 1
+#define PW_CONSTRUCT_GROUND_Y 64
+
+static inline void pw_world_fill_construct(PwWorld *world) {
+    memset(world, 0, sizeof(*world));
+    for (int cz = -PW_GRID_RADIUS; cz <= PW_GRID_RADIUS; cz++) {
+        for (int cx = -PW_GRID_RADIUS; cx <= PW_GRID_RADIUS; cx++) {
+            int idx = pw_world_index(cx, cz);
+            PwChunk *c = &world->chunks[idx];
+            for (int z = 0; z < PW_CHUNK_SIZE; z++) {
+                for (int x = 0; x < PW_CHUNK_SIZE; x++) {
+                    PwBlock *b = &c->blocks[c->block_count++];
+                    b->x = (unsigned char)x; b->z = (unsigned char)z;
+                    b->y = PW_CONSTRUCT_GROUND_Y; b->block_id = 1;
+                }
+            }
+            if (cx == 0 && cz == 0) {
+                for (int y = 65; y <= 66; y++)
+                    for (int z = 0; z <= 1; z++)
+                        for (int x = 0; x <= 1; x++) {
+                            PwBlock *b = &c->blocks[c->block_count++];
+                            b->x = (unsigned char)x; b->z = (unsigned char)z;
+                            b->y = (unsigned char)y; b->block_id = 2;
+                        }
+            }
+            world->loaded[idx] = 1;
+        }
+    }
+}
+
 #endif

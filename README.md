@@ -95,6 +95,14 @@ PAPERCRAFT_TICKET_SECRET="<shared-secret>" ./bazel-bin/apps/server/papercraft_se
     --port 7799 --worldapi-host localhost --worldapi-port 7070
 ```
 
+**CONSTRUCT level (card #484):** `--level construct` on the server runs SHANKPIT's CONSTRUCT level
+(flat ground plus the 2x2x2 mecha cube at the origin) instead of the worldapi city -- no worldapi needed,
+and saves/objects go to `var/construct/` so city data is untouched. A client connecting to it switches
+its own world to match (the WELCOME packet carries the level id); `--level construct` on the client skips
+the worldapi fetch up front. Limits: the slab is 48x48 (clipped to the fixed 3x3 chunk grid; SHANKPIT's
+original is 60x60), geometry only (no materials/textures from `construct.json`), verified headless
+(`pw_world_fill_construct` unit test, server boot) but not yet with a live logged-in client.
+
 Connect a real client:
 
 ```bash

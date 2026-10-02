@@ -1069,6 +1069,7 @@ int main(int argc, char **argv) {
     int server_port = 7799;
     const char *iduna_host = "localhost";
     int iduna_port = 8080;
+    int start_level = PC_LEVEL_CITY; /* --level construct (card #484); the server's WELCOME level_id switches a city client to construct */
     const char *prefill_email = NULL;
     const char *prefill_password = NULL;
     for (int i = 1; i < argc; i++) {
@@ -1078,12 +1079,17 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--server-port") == 0 && i + 1 < argc) server_port = atoi(argv[++i]);
         else if (strcmp(argv[i], "--iduna-host") == 0 && i + 1 < argc) iduna_host = argv[++i];
         else if (strcmp(argv[i], "--iduna-port") == 0 && i + 1 < argc) iduna_port = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--level") == 0 && i + 1 < argc) start_level = (strcmp(argv[++i], "construct") == 0) ? PC_LEVEL_CONSTRUCT : PC_LEVEL_CITY;
         else if (strcmp(argv[i], "--email") == 0 && i + 1 < argc) prefill_email = argv[++i];
         else if (strcmp(argv[i], "--password") == 0 && i + 1 < argc) prefill_password = argv[++i];
     }
 
-    printf("Fetching real %dx%d city chunk grid from worldapi %s:%d (scene=200)...\n", PW_GRID_DIM, PW_GRID_DIM, worldapi_host, worldapi_port);
     static PwWorld g_world;
+    if (start_level == PC_LEVEL_CONSTRUCT) {
+        pw_world_fill_construct(&g_world);
+        printf("Level CONSTRUCT (SHANKPIT's construct level) -- no worldapi fetch.\n");
+    } else {
+    printf("Fetching real %dx%d city chunk grid from worldapi %s:%d (scene=200)...\n", PW_GRID_DIM, PW_GRID_DIM, worldapi_host, worldapi_port);
     {
         static char resp[131072];
         for (int cz = -PW_GRID_RADIUS; cz <= PW_GRID_RADIUS; cz++) {
@@ -1124,6 +1130,7 @@ int main(int argc, char **argv) {
         int total_blocks = 0;
         for (int i = 0; i < PW_GRID_CHUNKS; i++) total_blocks += g_world.chunks[i].block_count;
         printf("Real city chunk grid loaded (%d chunks, %d total blocks).\n", PW_GRID_CHUNKS, total_blocks);
+    }
     }
 
     /* Real, data-driven city-wall carve-out (packages/common/papercraft_worldobjects.h's own
@@ -1548,6 +1555,15 @@ int main(int argc, char **argv) {
                                                  immediately look stale again before its own first
                                                  real SNAPSHOT has had a chance to arrive. */
                 printf("WELCOME received -- slot %d, server-authoritative session live.\n", my_slot);
+                if ((size_t)n >= sizeof(PcWelcomePacket)) {
+                    PcWelcomePacket wp; memcpy(&wp, buf, sizeof(wp));
+                    if (wp.level_id == PC_LEVEL_CONSTRUCT && start_level != PC_LEVEL_CONSTRUCT) {
+                        pw_world_fill_construct(&g_world); start_level = PC_LEVEL_CONSTRUCT;
+                        printf("Server runs level CONSTRUCT -- switched this client's world to match.\n");
+                    } else if (wp.level_id == PC_LEVEL_CITY && start_level == PC_LEVEL_CONSTRUCT) {
+                        fprintf(stderr, "WARNING: server runs the city but this client was started with --level construct; restart without it.\n");
+                    }
+                }
             } else if (hdr.type == PC_PACKET_REJECT && (size_t)n >= sizeof(PcRejectPacket)) {
                 PcRejectPacket rej; memcpy(&rej, buf, sizeof(rej));
                 rej.reason[PC_REJECT_REASON_MAX] = '\0';

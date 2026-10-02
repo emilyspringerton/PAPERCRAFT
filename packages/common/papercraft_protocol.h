@@ -57,6 +57,7 @@ typedef struct {
 typedef struct {
     PcHeader hdr;
     unsigned char client_id;
+    unsigned char level_id; /* PC_LEVEL_CITY / PC_LEVEL_CONSTRUCT (papercraft_world.h) -- which world the server runs */
 } PcWelcomePacket;
 
 /* PcSnapshotLz4Header -- followed by `comp_len` bytes of LZ4 block data that decompress to exactly raw_len == sizeof(PcSnapshotPacket).

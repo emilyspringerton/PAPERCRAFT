@@ -120,6 +120,7 @@ static PcWorldObjectFile g_wo_file;
 static PaperCubeMesh g_wo_mesh[PC_WO_MAX_OBJECTS];
 static char g_world_objects_path[256] = "var/world/objects.dat";
 static char g_world_damage_path[256] = "var/world/damage.dat";
+static int g_level_id = PC_LEVEL_CITY; /* --level construct (card #484) swaps the worldapi city for SHANKPIT's CONSTRUCT level */
 static char g_mods_manifest_path[256] = ""; /* empty = disabled, real default -- unchanged
                                                 behavior for every existing deployment/test until
                                                 --mods-manifest is explicitly given */
@@ -829,6 +830,11 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             strncpy(g_save_dir, argv[++i], sizeof(g_save_dir) - 1);
             g_save_dir[sizeof(g_save_dir) - 1] = '\0';
+        } else if (strcmp(argv[i], "--level") == 0 && i + 1 < argc) {
+            const char *lv = argv[++i];
+            if (strcmp(lv, "construct") == 0) g_level_id = PC_LEVEL_CONSTRUCT;
+            else if (strcmp(lv, "city") == 0) g_level_id = PC_LEVEL_CITY;
+            else { fprintf(stderr, "unknown --level '%s' (city|construct)\n", lv); return 1; }
         } else if (strcmp(argv[i], "--world-file") == 0 && i + 1 < argc) {
             strncpy(g_world_objects_path, argv[++i], sizeof(g_world_objects_path) - 1);
             g_world_objects_path[sizeof(g_world_objects_path) - 1] = '\0';
@@ -841,22 +847,35 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (g_level_id == PC_LEVEL_CONSTRUCT) {
+        /* a construct server must not share city saves/objects: the city's carved walls would float over a flat slab */
+        if (strcmp(g_save_dir, "var/players") == 0) snprintf(g_save_dir, sizeof(g_save_dir), "var/construct/players");
+        if (strcmp(g_world_objects_path, "var/world/objects.dat") == 0) snprintf(g_world_objects_path, sizeof(g_world_objects_path), "var/construct/objects.dat");
+        if (strcmp(g_world_damage_path, "var/world/damage.dat") == 0) snprintf(g_world_damage_path, sizeof(g_world_damage_path), "var/construct/damage.dat");
+        pc_persist_ensure_dir("var/construct");
+    }
     pc_persist_ensure_dir(g_save_dir);
     printf("Real player persistence dir: %s\n", g_save_dir);
     signal(SIGINT, handle_shutdown_signal);
     signal(SIGTERM, handle_shutdown_signal);
     signal(SIGHUP, handle_reload_signal);
 
+    if (g_level_id == PC_LEVEL_CONSTRUCT) {
+        pw_world_fill_construct(&g_world);
+        printf("PAPERCRAFT server (single-node persistent) -- level CONSTRUCT (SHANKPIT's construct level, no worldapi needed).\n");
+    } else {
     printf("PAPERCRAFT server (single-node persistent) -- fetching real %dx%d chunk grid from worldapi %s:%d (scene=200)...\n",
            PW_GRID_DIM, PW_GRID_DIM, worldapi_host, worldapi_port);
     if (!fetch_city_world(worldapi_host, worldapi_port)) {
         fprintf(stderr, "FATAL: could not load the real city chunk grid from worldapi -- refusing to run on fake/empty terrain.\n");
         return 1;
     }
+    }
     {
         int total_blocks = 0;
         for (int i = 0; i < PW_GRID_CHUNKS; i++) total_blocks += g_world.chunks[i].block_count;
-        printf("Real city chunk grid loaded (%d chunks, %d total blocks, scene 200, cx/cz in [-%d,%d]).\n",
+        printf("%s chunk grid loaded (%d chunks, %d total blocks, cx/cz in [-%d,%d]).\n",
+               g_level_id == PC_LEVEL_CONSTRUCT ? "CONSTRUCT level" : "Real city (scene 200)",
                PW_GRID_CHUNKS, total_blocks, PW_GRID_RADIUS, PW_GRID_RADIUS);
     }
 
@@ -895,7 +914,7 @@ int main(int argc, char **argv) {
            (2026-08-29) -- Wall B's own split follows S206-43's own real PC_WO_MAX_OBJECTS=4->8
            bit-packing headroom, the same real fix that already let Wall A split first. Even with
            both walls now precise, 3 real slots (of 8) stay free. */
-        g_wo_file.count = 5;
+        g_wo_file.count = (g_level_id == PC_LEVEL_CONSTRUCT) ? 1 : 5; /* the city walls (1..4) only exist in the city */
         g_wo_file.objects[1].x = PC_CITY_WALL_A1_X;
         g_wo_file.objects[1].y = PC_CITY_WALL_A1_Y;
         g_wo_file.objects[1].z = PC_CITY_WALL_A1_Z;
@@ -1167,6 +1186,7 @@ int main(int argc, char **argv) {
                 w.hdr.type = PC_PACKET_WELCOME;
                 w.hdr.client_id = (unsigned char)slot_idx;
                 w.client_id = (unsigned char)slot_idx;
+                w.level_id = (unsigned char)g_level_id;
                 sendto(sock, &w, sizeof(w), 0, (struct sockaddr *)&s->addr, s->addr_len);
 
                 /* Real, one-time catch-up for a freshly-connected (or reconnecting) client: every

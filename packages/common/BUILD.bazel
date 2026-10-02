@@ -61,3 +61,10 @@ cc_test(
     srcs = ["papercraft_falling_test.c"],
     deps = [":common_headers"],
 )
+
+# papercraft_world_test -- pw_world_fill_construct (card #484), hand-derived slab/cube/spawn-column checks.
+cc_test(
+    name = "papercraft_world_test",
+    srcs = ["papercraft_world_test.c"],
+    deps = [":common_headers"],
+)
