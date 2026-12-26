@@ -1,4 +1,6 @@
 ## 2026-12-26
+- feat(lan): you can get into a game without a server or an account. The client has the game server in it, on a thread (`apps/server/src/embed.h`), so PLAY hosts on Linux, Windows and Android; other clients on the network find it and join (`apps/client/src/lan.c`, first screen `menu.c`). New server flags `--lan`, `--lan-name`; without `--lan` nothing changed: no secret still means nobody gets in. Who may join without an account, and the ports, are PARENA's (`lan_mod.prn`). The server's POSIX-only parts are behind `packages/common/pc_net.h`. Escape in a game leads back to the menu.
+- fix(client): other players and yourself were black boxes: the outline pass culled the wrong faces.
 - feat(android): the native client builds as an Android APK (`android/`, SDL2 + gl4es, arm64), the way SHANKPIT_OG does, and CI puts it in every release as `papercraft-android-arm64.apk`. Touch controls are a PARENA mod (`touch_mod.prn`). The client's HUD is laid out on a 720-high page, so it is readable on a phone. The city is fetched after the login screen, and a failure is shown on the screen instead of closing the window. `scripts/client-src.sh` is the one source list for every non-Bazel build; `scripts/gen-mods.sh` regenerates mods and has `--check`. Not run on a device yet.
 
 ## 2026-08-30

@@ -1,23 +1,37 @@
-load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+
+SERVER_DEPS = [
+    "//packages/common:common_headers",
+    "//packages/simulation:lan",
+    "//packages/simulation:level",
+    "//packages/simulation:talent",
+    "//packages/simulation:stat_effects",
+    "//packages/simulation:paper_fragment",
+    "//packages/simulation:slide_jump",
+    "//packages/simulation:xp_award",
+    "//packages/simulation:phone",
+    "//packages/simulation:item_drop",
+    "//packages/simulation:inventory",
+    "//packages/simulation:weapon",
+    "//packages/simulation:pickup",
+    "//packages/simulation:interact_falloff",
+]
 
 cc_binary(
     name = "papercraft_server",
-    srcs = ["src/main.c"],
-    deps = [
-        "//packages/common:common_headers",
-        "//packages/simulation:level",
-        "//packages/simulation:talent",
-        "//packages/simulation:stat_effects",
-        "//packages/simulation:paper_fragment",
-        "//packages/simulation:slide_jump",
-        "//packages/simulation:xp_award",
-        "//packages/simulation:phone",
-        "//packages/simulation:item_drop",
-        "//packages/simulation:inventory",
-        "//packages/simulation:weapon",
-        "//packages/simulation:pickup",
-        "//packages/simulation:interact_falloff",
-    ],
+    srcs = ["src/main.c", "src/embed.h"],
+    deps = SERVER_DEPS,
     linkopts = ["-lm", "-ldl"],
+    visibility = ["//visibility:public"],
+)
+
+# The same server inside another program, on a thread (src/embed.h): what apps/client hosts with.
+cc_library(
+    name = "papercraft_server_embed",
+    srcs = ["src/main.c"],
+    hdrs = ["src/embed.h"],
+    deps = SERVER_DEPS,
+    local_defines = ["PC_SERVER_EMBED"],
+    linkopts = ["-lm"],
     visibility = ["//visibility:public"],
 )

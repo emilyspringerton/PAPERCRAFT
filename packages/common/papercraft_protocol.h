@@ -31,6 +31,7 @@
 #define PC_PACKET_WEAPON_SWITCH    11 /* client -> server: "let me switch to this weapon slot" */
 #define PC_PACKET_SNAPSHOT_LZ4     13 /* server -> client: LZ4-compressed PcSnapshotPacket (see PcSnapshotLz4Header), only sent to clients that advertised PC_CAP_LZ4 */
 #define PC_CAP_LZ4                 1  /* capability bit: one extra byte AFTER PcConnectPacket in CONNECT (absent = old client, gets plain snapshots) */
+#define PC_NAME_MAX                16 /* a player's name, PC_NAME_MAX bytes with its NUL, may follow the capability byte in CONNECT (absent = no name) */
 #define PC_PACKET_WEAPON_OWNED     12 /* server -> owning client only: real, whole owned-weapons bitmask, resent on every change */
 
 /* Connect-ticket auth -- direct port of racer_protocol.h's own RC_TICKET_* wire format. Minted

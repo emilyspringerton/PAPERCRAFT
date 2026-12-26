@@ -3,12 +3,16 @@ load("@rules_cc//cc:defs.bzl", "cc_binary")
 cc_binary(
     name = "papercraft_client",
     srcs = [
+        "src/client.h",
+        "src/lan.c",
         "src/main.c",
+        "src/menu.c",
         "src/platform.h",
         "src/touch.c",
         "src/touch.h",
     ],
     deps = [
+        "//apps/server:papercraft_server_embed",   # the client hosts its own games
         "//packages/common:common_headers",
         "//packages/simulation:paper_fragment",
         "//packages/simulation:touch",

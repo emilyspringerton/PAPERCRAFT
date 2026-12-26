@@ -62,6 +62,17 @@ over the wire — verified live via a real UDP probe reading the actual packet f
 keeping its own older cosmetic horizontal "shotgun blast" scatter for everything else (a
 deliberate split, not a compromise — see `NORTHSTAR.md` for the real reasoning).
 
+## Play
+
+Start the client. **PLAY** starts a game on your own machine (the server is inside the client: Linux, Windows and Android alike) and
+puts you in it; it is open to your network, and other copies of PAPERCRAFT there list it as **JOIN**. **JOIN BY ADDRESS** is for when
+the list stays empty (some guest Wi-Fi keeps its devices apart). No account is needed on a LAN. **ONLINE** is the city, with a login.
+
+From a command line: `--host` (start and play), `--join <address>`, `--name <name>`; `--guest <n>` makes a second client in the same
+folder a different person. A LAN game without a player in it is `papercraft_server --lan --level construct`. LAN games take UDP
+7799-7802, whichever is free. A `--lan` server lets in anyone, but only from private addresses (PARENA: `lan_mod.prn`); a server
+without `--lan` still refuses everybody unless `PAPERCRAFT_TICKET_SECRET` is set.
+
 ## Quick start
 
 Two sibling repos, checked out next to each other:
@@ -137,8 +148,8 @@ matching SHANKPIT's/PITVIPER's own "auto release non pre release" precedent) —
 `papercraft-linux-x86_64.tar.gz` / `papercraft-windows-x86_64.zip` (or the Android APK, above) from the repo's own
 **Releases** page (each self-contained: the platform's own SDL2 runtime lib is bundled alongside
 the binaries, a `PLAY` launcher script/batch file included) instead of building from source. Only
-`apps/client`/`apps/mapeditor` ship this way — `apps/server` is Linux-only by design (it runs on
-this monorepo's own host, not a player's machine) and isn't part of this workflow. A macOS build
+`apps/client`/`apps/mapeditor` ship this way — the client has the server in it for LAN games; the standalone `apps/server`
+runs on this monorepo's own host and isn't part of this workflow. A macOS build
 was attempted (Homebrew SDL2, `-framework OpenGL`) but dropped — five straight failed CI runs
 never got past the client compile step, this environment has no macOS host to debug it against
 locally, and founder call was it's not worth burning more cycles on an unverifiable target. See

@@ -26,15 +26,14 @@
 #include <string.h>
 #include <math.h>
 #include <time.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#include <unistd.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <signal.h>
+#include "../../../packages/common/pc_net.h"
+/* Loading mods from .so files at run time (--mods-manifest) is for a server someone administers: POSIX, and not inside a client. */
+#if !defined(_WIN32) && !defined(PC_SERVER_EMBED)
+#define PC_DYNAMIC_MODS 1
 #include <dlfcn.h>
+#endif
+#include "embed.h"
 
 #include "../../../packages/common/http_client.h"
 #include "../../../packages/common/hmac_sha256.h"
@@ -44,6 +43,7 @@
 #include "../../../packages/common/papercraft_world.h"
 #include "../../../packages/common/paper_mesh.h"
 #include "../../../packages/common/papercraft_persist.h"
+#include "../../../packages/common/papercraft_lan.h"
 
 #define PC_SERVER_PORT 7799
 #define PC_TICK_HZ 20 /* on-foot movement doesn't need a vehicle sim's own 60Hz -- real, deliberately lower tick rate for Phase 0 */
@@ -313,10 +313,12 @@ static char g_save_dir[256] = "var/players";
    above. Handler body is signal-safe (a single sig_atomic_t write only); the actual real save
    work happens in the main loop, not inside the handler. */
 static volatile sig_atomic_t g_shutdown_requested = 0;
+#ifndef PC_SERVER_EMBED
 static void handle_shutdown_signal(int sig) {
     (void)sig;
     g_shutdown_requested = 1;
 }
+#endif
 
 /* g_mods_reload_requested: real SIGHUP handler, same signal-safe "set a flag, do the actual work
    in the main loop" discipline as g_shutdown_requested above -- closes MODDING.md's own
@@ -332,10 +334,12 @@ static void handle_shutdown_signal(int sig) {
    only ever runs between ticks in the main loop, never while a real gameplay call site (see
    on_papercraft_xp_for_object_destroyed's own real call site) is mid-call. */
 static volatile sig_atomic_t g_mods_reload_requested = 0;
+#ifdef PC_DYNAMIC_MODS
 static void handle_reload_signal(int sig) {
     (void)sig;
     g_mods_reload_requested = 1;
 }
+#endif
 
 /* save_player: writes one real player's own current progression + position to disk, matching the
    real PcSaveRecord shape packages/common/papercraft_persist.h defines. A no-op for a slot that
@@ -442,6 +446,7 @@ typedef struct {
 static PcModLib g_mod_libs[PC_MOD_LIB_MAX];
 static int g_mod_lib_count = 0;
 
+#ifdef PC_DYNAMIC_MODS
 static void *mod_get_handle(const char *path) {
     for (int i = 0; i < g_mod_lib_count; i++) {
         if (strcmp(g_mod_libs[i].path, path) == 0) return g_mod_libs[i].handle;
@@ -546,6 +551,7 @@ static void reload_mods_manifest(void) {
     printf("Real mods manifest reload complete: %d mod(s)/%d .so file(s) -> %d mod(s)/%d .so file(s).\n",
            old_registry_count, old_lib_count, g_mod_registry_count, g_mod_lib_count);
 }
+#endif /* PC_DYNAMIC_MODS */
 
 /* Connect-ticket secret -- direct port of WEAKNIGHT_BEDROCK_RACERS' own real
    load_ticket_secret/verify_connect_ticket pair (apps/server/src/main.c). Fails closed: an unset
@@ -553,8 +559,22 @@ static void reload_mods_manifest(void) {
 static unsigned char g_ticket_secret[256];
 static int g_ticket_secret_len = 0;
 
+/* --lan: a game for this network (packages/common/papercraft_lan.h). */
+static int g_lan = 0;
+static char g_lan_name[PC_LAN_NAME_MAX] = "PAPERCRAFT";
+int on_papercraft_lan_address_allowed(int a, int b);
+int on_papercraft_lan_port(int try_nr);
+int on_papercraft_lan_port_count(void);
+
 static void load_ticket_secret(void) {
     const char *env = getenv("PAPERCRAFT_TICKET_SECRET");
+    if (g_lan && (!env || !env[0])) {
+        g_ticket_secret_len = (int)sizeof(PC_LAN_TICKET_KEY) - 1;
+        memcpy(g_ticket_secret, PC_LAN_TICKET_KEY, (size_t)g_ticket_secret_len);
+        printf("LAN game: anyone on this network may join, no account needed; private addresses only.\n");
+        return;
+    }
+    if (g_lan) { printf("--lan ignored: PAPERCRAFT_TICKET_SECRET is set, so tickets come from IDUNA.\n"); g_lan = 0; }
     if (!env || !env[0]) {
         printf("WARNING: PAPERCRAFT_TICKET_SECRET not set -- all connect attempts will be rejected (fail closed, not fail open)\n");
         return;
@@ -591,14 +611,10 @@ static void send_reject(int sock, const struct sockaddr_in *addr, socklen_t addr
     memset(&rej, 0, sizeof(rej));
     rej.hdr.type = PC_PACKET_REJECT;
     snprintf(rej.reason, sizeof(rej.reason), "%s", reason);
-    sendto(sock, &rej, sizeof(rej), 0, (const struct sockaddr *)addr, addr_len);
+    pc_sendto(sock, &rej, sizeof(rej), (const struct sockaddr *)addr, addr_len);
 }
 
-static unsigned int now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (unsigned int)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
-}
+static unsigned int now_ms(void) { return pc_clock_ms(); }
 
 /* fetch_city_world: real Phase 2 multi-chunk fetch -- one real GET /chunks?scene=200&cx=..&cz=..
    call per chunk in the real, fixed PW_GRID_DIM x PW_GRID_DIM grid around spawn (packages/common/
@@ -762,7 +778,7 @@ static void broadcast_entity_spawn_to(int sock, int entity_id, PlayerSlot *s) {
     sp.x = g_entities[entity_id].x;
     sp.y = g_entities[entity_id].y;
     sp.z = g_entities[entity_id].z;
-    sendto(sock, &sp, sizeof(sp), 0, (struct sockaddr *)&s->addr, s->addr_len);
+    pc_sendto(sock, &sp, sizeof(sp), (struct sockaddr *)&s->addr, s->addr_len);
 }
 
 static void broadcast_entity_spawn(int sock, int entity_id) {
@@ -779,7 +795,7 @@ static void broadcast_entity_despawn(int sock, int entity_id) {
     dp.entity_id = (unsigned char)entity_id;
     for (int i = 0; i < PC_MAX_PLAYERS; i++) {
         if (!g_slots[i].active) continue;
-        sendto(sock, &dp, sizeof(dp), 0, (struct sockaddr *)&g_slots[i].addr, g_slots[i].addr_len);
+        pc_sendto(sock, &dp, sizeof(dp), (struct sockaddr *)&g_slots[i].addr, g_slots[i].addr_len);
     }
 }
 
@@ -792,7 +808,7 @@ static void send_inventory_update(int sock, PlayerSlot *s) {
     memset(&iu, 0, sizeof(iu));
     iu.hdr.type = PC_PACKET_INVENTORY_UPDATE;
     memcpy(iu.slots, s->inventory, sizeof(iu.slots));
-    sendto(sock, &iu, sizeof(iu), 0, (struct sockaddr *)&s->addr, s->addr_len);
+    pc_sendto(sock, &iu, sizeof(iu), (struct sockaddr *)&s->addr, s->addr_len);
 }
 
 /* send_weapon_owned_update -- real, whole-bitmask sync to ONE specific player, same real
@@ -805,7 +821,7 @@ static void send_weapon_owned_update(int sock, PlayerSlot *s) {
     wu.hdr.type = PC_PACKET_WEAPON_OWNED;
     wu.weapons_owned = s->weapons_owned;
     wu.current_weapon = s->current_weapon;
-    sendto(sock, &wu, sizeof(wu), 0, (struct sockaddr *)&s->addr, s->addr_len);
+    pc_sendto(sock, &wu, sizeof(wu), (struct sockaddr *)&s->addr, s->addr_len);
 }
 
 /* try_add_item_to_inventory -- thin, real per-player wrapper around packages/common/
@@ -818,14 +834,60 @@ static int try_add_item_to_inventory(PlayerSlot *s, int item_id) {
     return pc_try_add_item_to_inventory(s->inventory, item_id);
 }
 
+/* One line about this game for a client that is looking for one. */
+static unsigned int g_game_id;
+static void answer_lan_query(int sock, const struct sockaddr_in *to, socklen_t to_len, unsigned int sequence) {
+    PcLanInfoPacket in; memset(&in, 0, sizeof in);
+    in.hdr.type = PC_PACKET_LAN_INFO; in.hdr.sequence = sequence;
+    in.version = PC_LAN_VERSION; in.game_id = g_game_id; in.level_id = (unsigned char)g_level_id; in.players_max = PC_MAX_PLAYERS;
+    for (int i = 0; i < PC_MAX_PLAYERS; i++) in.players += g_slots[i].active ? 1 : 0;
+    memcpy(in.name, g_lan_name, sizeof in.name);
+    pc_sendto(sock, &in, sizeof in, to, to_len);
+}
+
+static volatile sig_atomic_t g_state = PC_SERVER_DOWN;
+static int g_port_bound = 0;
+
+static int server_run(int argc, char **argv);
+
+#ifdef PC_SERVER_EMBED
+/* A client can host twice in one sitting: everything the last game left behind goes. */
+static void server_reset(void) {
+    memset(&g_world, 0, sizeof g_world); memset(&g_wo_file, 0, sizeof g_wo_file); memset(g_wo_mesh, 0, sizeof g_wo_mesh);
+    memset(g_wo_destroyed_awarded, 0, sizeof g_wo_destroyed_awarded); memset(g_falling, 0, sizeof g_falling);
+    g_falling_next_evict = 0; g_last_world_save_ms = 0; g_shutdown_requested = 0; g_ticket_secret_len = 0; g_lan = 0;
+    g_level_id = PC_LEVEL_CITY;
+    snprintf(g_save_dir, sizeof g_save_dir, "var/players");
+    snprintf(g_world_objects_path, sizeof g_world_objects_path, "var/world/objects.dat");
+    snprintf(g_world_damage_path, sizeof g_world_damage_path, "var/world/damage.dat");
+}
+void papercraft_server_expect(void) { server_reset(); g_state = PC_SERVER_STARTING; }
+void papercraft_server_stop(void) { g_shutdown_requested = 1; }
+int papercraft_server_state(void) { return (int)g_state; }
+int papercraft_server_port(void) { return g_port_bound; }
+int papercraft_server_main(int argc, char **argv) {
+#else
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
+#ifdef _WIN32
+    WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+    g_state = PC_SERVER_STARTING;
+#endif
+    int rc = server_run(argc, argv);
+    g_state = rc == 0 ? PC_SERVER_DOWN : PC_SERVER_FAILED;
+    return rc;
+}
+
+static int server_run(int argc, char **argv) {
     const char *worldapi_host = "localhost";
     int worldapi_port = 7070;
-    int server_port = PC_SERVER_PORT;
+    int server_port = 0;   /* 0 = nobody said: PC_SERVER_PORT, or for a LAN game the first free of lan_mod's ports */
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--worldapi-host") == 0 && i + 1 < argc) worldapi_host = argv[++i];
         else if (strcmp(argv[i], "--worldapi-port") == 0 && i + 1 < argc) worldapi_port = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--lan") == 0) g_lan = 1;
+        else if (strcmp(argv[i], "--lan-name") == 0 && i + 1 < argc) { memset(g_lan_name, 0, sizeof g_lan_name); snprintf(g_lan_name, sizeof g_lan_name, "%s", argv[++i]); }
         else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) server_port = atoi(argv[++i]);
         else if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             strncpy(g_save_dir, argv[++i], sizeof(g_save_dir) - 1);
@@ -852,13 +914,18 @@ int main(int argc, char **argv) {
         if (strcmp(g_save_dir, "var/players") == 0) snprintf(g_save_dir, sizeof(g_save_dir), "var/construct/players");
         if (strcmp(g_world_objects_path, "var/world/objects.dat") == 0) snprintf(g_world_objects_path, sizeof(g_world_objects_path), "var/construct/objects.dat");
         if (strcmp(g_world_damage_path, "var/world/damage.dat") == 0) snprintf(g_world_damage_path, sizeof(g_world_damage_path), "var/construct/damage.dat");
+        pc_persist_ensure_dir("var");
         pc_persist_ensure_dir("var/construct");
     }
     pc_persist_ensure_dir(g_save_dir);
     printf("Real player persistence dir: %s\n", g_save_dir);
+#ifndef PC_SERVER_EMBED   /* inside a client the signals are the client's; papercraft_server_stop() stops us */
     signal(SIGINT, handle_shutdown_signal);
     signal(SIGTERM, handle_shutdown_signal);
+#endif
+#ifdef PC_DYNAMIC_MODS
     signal(SIGHUP, handle_reload_signal);
+#endif
 
     if (g_level_id == PC_LEVEL_CONSTRUCT) {
         pw_world_fill_construct(&g_world);
@@ -1049,19 +1116,31 @@ int main(int argc, char **argv) {
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = INADDR_ANY;
-    addr.sin_port = htons((unsigned short)server_port);
-    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) { perror("bind"); return 1; }
-    int fl = fcntl(sock, F_GETFL, 0);
-    fcntl(sock, F_SETFL, fl | O_NONBLOCK);
+    {
+        int bound = 0, tries = (g_lan && server_port == 0) ? on_papercraft_lan_port_count() : 1;
+        for (int t = 0; t < tries && !bound; t++) {
+            int port = server_port ? server_port : g_lan ? on_papercraft_lan_port(t) : PC_SERVER_PORT;
+            addr.sin_port = htons((unsigned short)port);
+            if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) == 0) { server_port = port; bound = 1; }
+        }
+        if (!bound) { perror("bind"); pc_net_close(sock); return 1; }
+        g_port_bound = server_port;
+        g_game_id = (unsigned int)time(NULL) * 2654435761u ^ now_ms() ^ (unsigned int)server_port;
+    }
+    pc_net_nonblock(sock);
 
     printf("Listening on UDP :%d (tick=%dHz)\n", server_port, PC_TICK_HZ);
     load_ticket_secret();
+#ifdef PC_DYNAMIC_MODS
     if (g_mods_manifest_path[0]) load_mods_manifest(g_mods_manifest_path);
+#endif
 
     memset(g_slots, 0, sizeof(g_slots));
     memset(g_entities, 0, sizeof(g_entities));
     g_pickup_radius = (float)on_papercraft_pickup_radius_millis() / 1000.0f;
     printf("Real, PARENA-decided pickup radius: %.2f world units.\n", g_pickup_radius);
+
+    g_state = PC_SERVER_UP;
 
     unsigned int last_tick_ms = now_ms();
     const unsigned int tick_ms = 1000 / PC_TICK_HZ;
@@ -1087,7 +1166,9 @@ int main(int argc, char **argv) {
            real gameplay call site is mid-call (this server is single-threaded, no reentrancy). */
         if (g_mods_reload_requested) {
             g_mods_reload_requested = 0;
+#ifdef PC_DYNAMIC_MODS
             reload_mods_manifest();
+#endif
         }
 
         /* Real bug found live (2026-08-28, wiring the real progression fields into
@@ -1100,10 +1181,13 @@ int main(int argc, char **argv) {
         struct sockaddr_in from;
         socklen_t from_len = sizeof(from);
         ssize_t n;
-        while ((n = recvfrom(sock, buf, sizeof(buf), 0, (struct sockaddr *)&from, &from_len)) > 0) {
+        while ((n = pc_recvfrom(sock, buf, sizeof(buf), &from, &from_len)) > 0) {
             if ((size_t)n < sizeof(PcHeader)) continue;
             PcHeader hdr;
             memcpy(&hdr, buf, sizeof(PcHeader));
+
+            if (g_lan && !on_papercraft_lan_address_allowed(pc_addr_octet(&from, 0), pc_addr_octet(&from, 1))) continue;
+            if (g_lan && hdr.type == PC_PACKET_LAN_QUERY) { answer_lan_query(sock, &from, from_len, hdr.sequence); continue; }
 
             if (hdr.type == PC_PACKET_CONNECT) {
                 if ((size_t)n < sizeof(PcConnectPacket)) {
@@ -1187,7 +1271,7 @@ int main(int argc, char **argv) {
                 w.hdr.client_id = (unsigned char)slot_idx;
                 w.client_id = (unsigned char)slot_idx;
                 w.level_id = (unsigned char)g_level_id;
-                sendto(sock, &w, sizeof(w), 0, (struct sockaddr *)&s->addr, s->addr_len);
+                pc_sendto(sock, &w, sizeof(w), (struct sockaddr *)&s->addr, s->addr_len);
 
                 /* Real, one-time catch-up for a freshly-connected (or reconnecting) client: every
                    currently-active real entity already dropped in the world gets sent as its own
@@ -1424,7 +1508,7 @@ int main(int argc, char **argv) {
                                     pm.hdr.type = PC_PACKET_PHONE_MESSAGE;
                                     pm.hdr.client_id = (unsigned char)i;
                                     pm.message_id = (unsigned char)msg_id;
-                                    sendto(sock, &pm, sizeof(pm), 0, (struct sockaddr *)&s->addr, s->addr_len);
+                                    pc_sendto(sock, &pm, sizeof(pm), (struct sockaddr *)&s->addr, s->addr_len);
                                 }
 
                                 /* Real, GTA3-style item drop -- PAPERCRAFT's own first real world
@@ -1754,11 +1838,11 @@ int main(int argc, char **argv) {
                         lh.hdr.type = PC_PACKET_SNAPSHOT_LZ4; lh.hdr.client_id = snap.hdr.client_id; lh.hdr.sequence = snap.hdr.sequence;
                         lh.raw_len = (unsigned short)sizeof(snap); lh.comp_len = (unsigned short)cn;
                         memcpy(wire, &lh, sizeof(lh));
-                        sendto(sock, wire, sizeof(lh) + (size_t)cn, 0, (struct sockaddr *)&g_slots[i].addr, g_slots[i].addr_len);
+                        pc_sendto(sock, wire, sizeof(lh) + (size_t)cn, (struct sockaddr *)&g_slots[i].addr, g_slots[i].addr_len);
                         continue;
                     }
                 }
-                sendto(sock, &snap, sizeof(snap), 0, (struct sockaddr *)&g_slots[i].addr, g_slots[i].addr_len);
+                pc_sendto(sock, &snap, sizeof(snap), (struct sockaddr *)&g_slots[i].addr, g_slots[i].addr_len);
             }
             }
 
@@ -1775,10 +1859,10 @@ int main(int argc, char **argv) {
                        g_slots[0].state.x, g_slots[0].state.y, g_slots[0].state.z);
             }
         } else {
-            usleep(1000);
+            pc_nap_ms(1);
         }
     }
 
-    close(sock);
+    pc_net_close(sock);
     return 0;
 }

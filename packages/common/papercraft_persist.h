@@ -56,7 +56,7 @@ static inline void pc_persist_path(const char *dir, const unsigned char player_i
    --save-dir path is real, later scope, not needed for this proof point). Ignores EEXIST -- the
    common, expected case on every real run after the first. */
 static inline void pc_persist_ensure_dir(const char *dir) {
-    mkdir(dir, 0755);
+    PC_MKDIR(dir);
 }
 
 /* pc_persist_save: writes one real player's own current progression + position, overwriting any

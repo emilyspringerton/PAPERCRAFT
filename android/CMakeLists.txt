@@ -33,6 +33,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ROOT}/scripts/c
 
 add_library(main SHARED ${SRC} ${ROOT}/apps/client/src/platform_android.c ${ROOT}/apps/client/src/glu_android.c)
 target_include_directories(main PRIVATE ${ROOT} ${ROOT}/packages/common ${ROOT}/packages/simulation ${DEPS}/inc ${DEPS}/gl4es/include)
+target_compile_definitions(main PRIVATE PC_SERVER_EMBED)   # the client hosts its own games
 target_compile_options(main PRIVATE -O2 -Wall -fno-strict-aliasing)
 target_link_options(main PRIVATE -Wl,--no-undefined)
 target_link_libraries(main PRIVATE SDL2 GL m log android)

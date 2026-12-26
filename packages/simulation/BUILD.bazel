@@ -387,3 +387,18 @@ cc_test(
     deps = [":touch"],
     copts = ["-UNDEBUG"],
 )
+
+# lan -- which addresses may join a LAN game without an account, and which ports one lives on (stdlib/papercraft/lan_mod.prn).
+cc_library(
+    name = "lan",
+    srcs = ["lan_mod.c"],
+    hdrs = ["parena_runtime.h"],
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "lan_mod_test",
+    srcs = ["lan_mod_test.c"],
+    deps = [":lan"],
+    copts = ["-UNDEBUG"],
+)

@@ -126,7 +126,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gcc $(scripts/client-src.sh) \
+          gcc -DPC_SERVER_EMBED $(scripts/client-src.sh) \
             -o papercraft_client_linux \
             -O2 \
             -I. -Ipackages/common -Ipackages/simulation \
@@ -199,7 +199,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          x86_64-w64-mingw32-gcc $(scripts/client-src.sh) \
+          x86_64-w64-mingw32-gcc -DPC_SERVER_EMBED $(scripts/client-src.sh) \
             -o papercraft_client.exe \
             -O2 -static-libgcc \
             -I./sdl2_mingw/include \

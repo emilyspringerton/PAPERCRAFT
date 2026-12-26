@@ -52,6 +52,7 @@
 
 #include "platform.h"
 #include "touch.h"
+#include "client.h"
 #include "../../../packages/common/http_client.h"
 #include "../../../packages/common/papercraft_protocol.h"
 #include "../../../packages/common/lz4mini.h"
@@ -161,8 +162,10 @@ static int pc_refresh_player_token(const char *iduna_host, int iduna_port,
 /* pc_mint_ticket: real POST /api/v1/papercraft/ticket -- no queue step at all, unlike
    WEAKNIGHT_BEDROCK_RACERS' own matchmaking flow. PAPERCRAFT is single-node persistent
    ("papercraft shouldnt have matches"): login, then mint, then connect. */
+static const PcCfg *g_lan_cfg;   /* set while we play without IDUNA: tickets are our own */
 static int pc_mint_ticket(const char *iduna_host, int iduna_port,
                            unsigned char out_ticket[PC_TICKET_TOTAL_LEN], char *out_err, size_t out_err_len) {
+    if (g_lan_cfg) { pc_lan_mint_ticket(g_lan_cfg->guest_id, out_ticket); return 1; }
     char resp[512];
     int status = 0;
     if (http_post_json(iduna_host, iduna_port, "/api/v1/papercraft/ticket", g_player_jwt, NULL, resp, sizeof(resp), &status) != 0) {
@@ -994,7 +997,7 @@ static void draw_player_marker(float x, float y, float z, float yaw, int is_own)
        uses. Runs inside the same pushed/rotated matrix, so it inherits the player's own facing. */
     float ow = hw * PC_OUTLINE_SCALE, oh = hh * PC_OUTLINE_SCALE, ol = hl * PC_OUTLINE_SCALE;
     glEnable(GL_CULL_FACE);
-    glCullFace(GL_FRONT);
+    glCullFace(GL_BACK);   /* these faces are wound inwards: GL_FRONT kept the near ones, and everyone was a black box */
     glColor3f(PC_OUTLINE_R, PC_OUTLINE_G, PC_OUTLINE_B);
     glBegin(GL_QUADS);
     glVertex3f(-ow, oh, -ol); glVertex3f(ow, oh, -ol); glVertex3f(ow, oh, ol); glVertex3f(-ow, oh, ol);
@@ -1103,80 +1106,16 @@ static void run_message_screen(SDL_Window *win, const char *title, const char *l
     }
 }
 
-int main(int argc, char **argv) {
-    /* Real, file-based logging (2026-08-29, founder real-time: "im on windows and i dont have
-       eaasy access to command line can you add some logging into the client directory?") --
-       PLAY_ONLINE.bat/PLAY.bat launch this exe via `start`, which opens a real, separate console
-       window that closes itself the instant the process exits -- on a fast failure (e.g. the
-       real, mandatory worldapi fetch below failing before the SDL window ever opens, printing a
-       FATAL message and returning immediately) that's a real console flash with no way to ever
-       read what it said. Redirecting stdout AND stderr to a real papercraft_client.log file next
-       to the exe (relative path -- resolves to whatever directory a Windows double-click's own
-       "current directory" is, the same directory the exe itself lives in) captures every real
-       printf/fprintf this file already makes, including that exact FATAL line, with zero changes
-       needed at any other call site. Overwrites on every real launch (not appended) -- the founder
-       wants to see what THIS run did, not an ever-growing history. Best-effort: if this real
-       redirect fails (e.g. no write permission in the exe's own directory), both streams silently
-       fall back to whatever they already were -- never a hard crash over a log file. */
-    /* Return values deliberately ignored (see the real, best-effort fallback note above) -- glibc
-       marks freopen warn_unused_result, so the result is captured into a real, named variable and
-       explicitly cast to void, a real, standard way to silence that warning without disabling it
-       repo-wide. */
-#ifdef __ANDROID__
-    pc_platform_start();   /* the log is logcat there */
-#else
-    FILE *log_stdout = freopen("papercraft_client.log", "w", stdout);
-    FILE *log_stderr = freopen("papercraft_client.log", "a", stderr);
-    (void)log_stdout;
-    (void)log_stderr;
-#endif
-    setvbuf(stdout, NULL, _IONBF, 0);
-    setvbuf(stderr, NULL, _IONBF, 0);
-
-    /* Real, live bug found and fixed (2026-08-29, root-caused from a founder-pasted real
-       papercraft_client.log after the verbose HTTP logging above was added): WSAStartup() used to
-       run much later in this function (right before SDL_Init), but the real, mandatory worldapi
-       chunk fetch a few lines below runs BEFORE that point -- so every Winsock call it makes
-       (getaddrinfo included) ran with Winsock never initialized. Real, confirmed symptom: a real
-       WSA error 10093 (WSANOTINITIALISED) on the very first getaddrinfo() call, logged as "FAILED:
-       getaddrinfo(okemily.com) real error: 10093" -- this was NEVER actually a firewall/DNS/
-       network-reachability problem, despite an entire real, live firewall investigation (external
-       multi-region TCP checks, ufw rules, etc.) chasing it as one; the real bug only became
-       findable once this file's own new [http] logging gave a real WSA error CODE to look up,
-       instead of the prior generic, undifferentiated FATAL line. Moved here, before any Winsock
-       call this file makes (the chunk fetch immediately below included), fixes it at the real
-       source instead of patching around it. A real no-op on Linux/macOS (the #else branch does
-       nothing) -- WSAStartup/Winsock is a real Windows-only concept. */
-#ifdef _WIN32
-    WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa);
-#endif
-
-#ifdef __ANDROID__
-#define PC_DEFAULT_HOST "okemily.com"   /* no command line on a phone: what PLAY_ONLINE passes on the desktop */
-#else
-#define PC_DEFAULT_HOST "localhost"
-#endif
-    const char *worldapi_host = PC_DEFAULT_HOST;
-    int worldapi_port = 7070;
-    const char *server_host = PC_DEFAULT_HOST;
-    int server_port = 7799;
-    const char *iduna_host = PC_DEFAULT_HOST;
-    int iduna_port = 8080;
-    int start_level = PC_LEVEL_CITY; /* --level construct (card #484); the server's WELCOME level_id switches a city client to construct */
-    const char *prefill_email = NULL;
-    const char *prefill_password = NULL;
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--worldapi-host") == 0 && i + 1 < argc) worldapi_host = argv[++i];
-        else if (strcmp(argv[i], "--worldapi-port") == 0 && i + 1 < argc) worldapi_port = atoi(argv[++i]);
-        else if (strcmp(argv[i], "--server-host") == 0 && i + 1 < argc) server_host = argv[++i];
-        else if (strcmp(argv[i], "--server-port") == 0 && i + 1 < argc) server_port = atoi(argv[++i]);
-        else if (strcmp(argv[i], "--iduna-host") == 0 && i + 1 < argc) iduna_host = argv[++i];
-        else if (strcmp(argv[i], "--iduna-port") == 0 && i + 1 < argc) iduna_port = atoi(argv[++i]);
-        else if (strcmp(argv[i], "--level") == 0 && i + 1 < argc) start_level = (strcmp(argv[++i], "construct") == 0) ? PC_LEVEL_CONSTRUCT : PC_LEVEL_CITY;
-        else if (strcmp(argv[i], "--email") == 0 && i + 1 < argc) prefill_email = argv[++i];
-        else if (strcmp(argv[i], "--password") == 0 && i + 1 < argc) prefill_password = argv[++i];
-    }
-
+/* The sandbox (the city online, CONSTRUCT locally): connect, play, come back when the player leaves. */
+static int g_quit;   /* the window was closed: not back to the menu */
+static void run_sandbox(SDL_Window *win, const PcCfg *cfg) {
+    const char *worldapi_host = cfg->worldapi_host, *server_host = cfg->server_host, *iduna_host = cfg->iduna_host;
+    int worldapi_port = cfg->worldapi_port, server_port = cfg->server_port, iduna_port = cfg->iduna_port;
+    int start_level = cfg->start_level, argc = cfg->argc; char **argv = cfg->argv;
+    int win_w = 1280, win_h = PC_VIEW_H;
+    g_lan_cfg = cfg->lan ? cfg : NULL;
+    pc_view_update(win, &win_w, &win_h);
+    pc_touch_release_all();
     static PwWorld g_world;
     /* Real, data-driven city-wall carve-out (packages/common/papercraft_worldobjects.h's own
        PcWorldObjectDef::has_carve) -- applied lazily below, the first real time this client sees
@@ -1209,36 +1148,8 @@ int main(int argc, char **argv) {
     static int g_debris_cursor = 0;
     static unsigned char g_prev_wo_state[PC_WO_MAX_OBJECTS][PC_WO_FRAGMENTS];
     static int g_prev_wo_state_valid = 0;
-
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
-        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
-    }
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    pc_platform_before_window();
-    int win_w = 1280, win_h = 800;   /* after pc_view_update: the page the HUD is laid out on, not pixels (platform.h) */
-    SDL_Window *win = SDL_CreateWindow("PAPERCRAFT -- Phase 0",
-                                        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                        win_w, win_h, SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI
-#ifdef __ANDROID__
-                                        | SDL_WINDOW_FULLSCREEN
-#endif
-                                        );
-    if (!win) { fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError()); return 1; }
-    SDL_GLContext ctx = SDL_GL_CreateContext(win);
-    if (!ctx) { fprintf(stderr, "SDL_GL_CreateContext failed: %s\n", SDL_GetError()); return 1; }
-    pc_platform_after_context(win);
-    SDL_GL_SetSwapInterval(1);
-#ifdef __ANDROID__
-    pc_touch_enable();
-#endif
-    pc_view_update(win, &win_w, &win_h);
-
-    if (!run_login_screen(win, win_w, win_h, iduna_host, iduna_port, prefill_email, prefill_password)) {
-        SDL_GL_DeleteContext(ctx); SDL_DestroyWindow(win); SDL_Quit();
-        return 0;
-    }
+    memset(&g_world, 0, sizeof g_world); memset(g_wo_mesh_ready, 0, sizeof g_wo_mesh_ready);   /* maybe not the first game of the sitting */
+    memset(g_wo_carve_applied, 0, sizeof g_wo_carve_applied); memset(g_debris, 0, sizeof g_debris); g_prev_wo_state_valid = 0;
 
     /* Real, live gap found and fixed (2026-08-30, founder real-time: "we can log in but there is
        no interraction im expecting to be able to move and look around"): this client never had
@@ -1255,8 +1166,7 @@ int main(int argc, char **argv) {
        person head-turn, matching the existing third-person chase-cam's own real framing. */
     if (!load_world(&g_world, start_level, worldapi_host, worldapi_port)) {
         run_message_screen(win, "NO WORLD", "COULD NOT LOAD THE CITY FROM THE WORLD SERVER");
-        SDL_GL_DeleteContext(ctx); SDL_DestroyWindow(win); SDL_Quit();
-        return 1;
+        return;
     }
     SDL_SetRelativeMouseMode(SDL_TRUE);
     unsigned char ticket[PC_TICKET_TOTAL_LEN];
@@ -1265,20 +1175,19 @@ int main(int argc, char **argv) {
         if (!pc_mint_ticket(iduna_host, iduna_port, ticket, err, sizeof(err))) {
             fprintf(stderr, "FATAL: ticket mint failed: %s\n", err);
             run_message_screen(win, "NO TICKET", err);
-            SDL_GL_DeleteContext(ctx); SDL_DestroyWindow(win); SDL_Quit();
-            return 1;
+            return;
         }
     }
     printf("Ticket minted -- connecting.\n");
 
     int sock = socket(AF_INET, SOCK_DGRAM, 0);
-    if (sock < 0) { perror("socket"); return 1; }
+    if (sock < 0) { perror("socket"); return; }
     struct sockaddr_in server_addr;
     memset(&server_addr, 0, sizeof(server_addr));
     server_addr.sin_family = AF_INET;
     server_addr.sin_port = htons((unsigned short)server_port);
     struct hostent *he = gethostbyname(server_host);
-    if (!he) { fprintf(stderr, "FATAL: could not resolve server host %s\n", server_host); return 1; }
+    if (!he) { fprintf(stderr, "could not resolve server host %s\n", server_host); run_message_screen(win, "NO SERVER", "THAT ADDRESS IS NOT A SERVER"); return; }
     memcpy(&server_addr.sin_addr, he->h_addr, he->h_length);
 #ifdef _WIN32
     u_long mode = 1;
@@ -1315,7 +1224,7 @@ int main(int argc, char **argv) {
        IS entity_id, matching the server's own array-index-is-id convention. Inventory is a real,
        whole-array snapshot each time PC_PACKET_INVENTORY_UPDATE arrives, not a delta. */
     typedef struct { int active; unsigned char item_id; float x, y, z; } ClientEntity;
-    static ClientEntity g_client_entities[PC_ENTITY_MAX];
+    static ClientEntity g_client_entities[PC_ENTITY_MAX]; memset(g_client_entities, 0, sizeof g_client_entities);
     PcInventorySlot g_inventory[PC_INVENTORY_SLOTS];
     memset(g_inventory, 0, sizeof(g_inventory));
     int inventory_open = 0;
@@ -1468,7 +1377,7 @@ int main(int argc, char **argv) {
     while (running) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT) running = 0;
+            if (e.type == SDL_QUIT) { running = 0; g_quit = 1; }
             if (e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_AC_BACK)) running = 0;
             { int tw = 1, th = 1; SDL_GetWindowSize(win, &tw, &th); pc_touch_event(&e, tw, th); }
             if (e.type == SDL_MOUSEMOTION && e.motion.which != SDL_TOUCH_MOUSEID) {
@@ -1578,7 +1487,7 @@ int main(int argc, char **argv) {
             }
             SDL_AtomicSet(&g_job.state, 0);
         }
-        if (now - last_token_refresh_ms >= PC_TOKEN_REFRESH_MS &&
+        if (!g_lan_cfg && now - last_token_refresh_ms >= PC_TOKEN_REFRESH_MS &&
             now - last_token_refresh_attempt_ms >= PC_TOKEN_REFRESH_RETRY_MS && SDL_AtomicGet(&g_job.state) == 0) {
             last_token_refresh_attempt_ms = now;
             net_job_start(2, iduna_host, iduna_port);
@@ -2006,14 +1915,141 @@ int main(int argc, char **argv) {
     }
 
     if (pad) SDL_GameControllerClose(pad);
-    SDL_GL_DeleteContext(ctx);
-    SDL_DestroyWindow(win);
-    SDL_Quit();
+    SDL_SetRelativeMouseMode(SDL_FALSE);
 #ifdef _WIN32
     closesocket(sock);
-    WSACleanup();
 #else
     close(sock);
+#endif
+}
+
+int main(int argc, char **argv) {
+    /* Real, file-based logging (2026-08-29, founder real-time: "im on windows and i dont have
+       eaasy access to command line can you add some logging into the client directory?") --
+       PLAY_ONLINE.bat/PLAY.bat launch this exe via `start`, which opens a real, separate console
+       window that closes itself the instant the process exits -- on a fast failure (e.g. the
+       real, mandatory worldapi fetch below failing before the SDL window ever opens, printing a
+       FATAL message and returning immediately) that's a real console flash with no way to ever
+       read what it said. Redirecting stdout AND stderr to a real papercraft_client.log file next
+       to the exe (relative path -- resolves to whatever directory a Windows double-click's own
+       "current directory" is, the same directory the exe itself lives in) captures every real
+       printf/fprintf this file already makes, including that exact FATAL line, with zero changes
+       needed at any other call site. Overwrites on every real launch (not appended) -- the founder
+       wants to see what THIS run did, not an ever-growing history. Best-effort: if this real
+       redirect fails (e.g. no write permission in the exe's own directory), both streams silently
+       fall back to whatever they already were -- never a hard crash over a log file. */
+    /* Return values deliberately ignored (see the real, best-effort fallback note above) -- glibc
+       marks freopen warn_unused_result, so the result is captured into a real, named variable and
+       explicitly cast to void, a real, standard way to silence that warning without disabling it
+       repo-wide. */
+#ifdef __ANDROID__
+    pc_platform_start();   /* the log is logcat there */
+#else
+    FILE *log_stdout = freopen("papercraft_client.log", "w", stdout);
+    FILE *log_stderr = freopen("papercraft_client.log", "a", stderr);
+    (void)log_stdout;
+    (void)log_stderr;
+#endif
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+
+    /* Real, live bug found and fixed (2026-08-29, root-caused from a founder-pasted real
+       papercraft_client.log after the verbose HTTP logging above was added): WSAStartup() used to
+       run much later in this function (right before SDL_Init), but the real, mandatory worldapi
+       chunk fetch a few lines below runs BEFORE that point -- so every Winsock call it makes
+       (getaddrinfo included) ran with Winsock never initialized. Real, confirmed symptom: a real
+       WSA error 10093 (WSANOTINITIALISED) on the very first getaddrinfo() call, logged as "FAILED:
+       getaddrinfo(okemily.com) real error: 10093" -- this was NEVER actually a firewall/DNS/
+       network-reachability problem, despite an entire real, live firewall investigation (external
+       multi-region TCP checks, ufw rules, etc.) chasing it as one; the real bug only became
+       findable once this file's own new [http] logging gave a real WSA error CODE to look up,
+       instead of the prior generic, undifferentiated FATAL line. Moved here, before any Winsock
+       call this file makes (the chunk fetch immediately below included), fixes it at the real
+       source instead of patching around it. A real no-op on Linux/macOS (the #else branch does
+       nothing) -- WSAStartup/Winsock is a real Windows-only concept. */
+#ifdef _WIN32
+    WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+
+#ifdef __ANDROID__
+#define PC_DEFAULT_HOST "okemily.com"   /* no command line on a phone: what PLAY_ONLINE passes on the desktop */
+#else
+#define PC_DEFAULT_HOST "localhost"
+#endif
+    static PcCfg cfg;
+    cfg.worldapi_host = cfg.iduna_host = PC_DEFAULT_HOST; snprintf(cfg.server_host, sizeof cfg.server_host, "%s", PC_DEFAULT_HOST);
+    cfg.worldapi_port = 7070; cfg.server_port = 7799; cfg.iduna_port = 8080;
+    cfg.start_level = PC_LEVEL_CITY; /* --level construct (card #484); the server's WELCOME level_id switches a city client to construct */
+    cfg.argc = argc; cfg.argv = argv;
+    /* What to do without asking. Naming an account or a server means online, as PLAY_ONLINE does. */
+    int start = -1;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (strcmp(a, "--host") == 0) { start = PC_MENU_HOST; if (cfg.start_level == PC_LEVEL_CITY) cfg.start_level = PC_LEVEL_CONSTRUCT; continue; }
+        if (!v) break;
+        i++;
+        if (strcmp(a, "--worldapi-host") == 0) cfg.worldapi_host = v;
+        else if (strcmp(a, "--worldapi-port") == 0) cfg.worldapi_port = atoi(v);
+        else if (strcmp(a, "--server-host") == 0) { snprintf(cfg.server_host, sizeof cfg.server_host, "%s", v); start = PC_MENU_ONLINE; }
+        else if (strcmp(a, "--server-port") == 0) cfg.server_port = atoi(v);
+        else if (strcmp(a, "--join") == 0) { snprintf(cfg.server_host, sizeof cfg.server_host, "%s", v); start = PC_MENU_JOIN; cfg.start_level = PC_LEVEL_CONSTRUCT; }
+        else if (strcmp(a, "--iduna-host") == 0) cfg.iduna_host = v;
+        else if (strcmp(a, "--iduna-port") == 0) cfg.iduna_port = atoi(v);
+        else if (strcmp(a, "--level") == 0) cfg.start_level = strcmp(v, "construct") == 0 ? PC_LEVEL_CONSTRUCT : PC_LEVEL_CITY;
+        else if (strcmp(a, "--email") == 0) { cfg.email = v; start = PC_MENU_ONLINE; }
+        else if (strcmp(a, "--password") == 0) cfg.password = v;
+        else if (strcmp(a, "--name") == 0) snprintf(cfg.name, sizeof cfg.name, "%s", v);
+        else i--;   /* not ours, or it takes no value */
+    }
+    pc_guest_load(&cfg);
+    char online_host[128]; snprintf(online_host, sizeof online_host, "%s", cfg.server_host); int online_port = cfg.server_port;
+
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
+        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    pc_platform_before_window();
+    int win_w = 1280, win_h = 800;   /* after pc_view_update: the page the HUD is laid out on, not pixels (platform.h) */
+    SDL_Window *win = SDL_CreateWindow("PAPERCRAFT",
+                                        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                        win_w, win_h, SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI
+#ifdef __ANDROID__
+                                        | SDL_WINDOW_FULLSCREEN
+#endif
+                                        );
+    if (!win) { fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError()); return 1; }
+    SDL_GLContext ctx = SDL_GL_CreateContext(win);
+    if (!ctx) { fprintf(stderr, "SDL_GL_CreateContext failed: %s\n", SDL_GetError()); return 1; }
+    pc_platform_after_context(win);
+    SDL_GL_SetSwapInterval(1);
+#ifdef __ANDROID__
+    pc_touch_enable();
+#endif
+    pc_view_update(win, &win_w, &win_h);
+
+    const char *notice = "";
+    int from_menu = start < 0;
+    for (;;) {
+        int act = from_menu ? pc_menu(win, &cfg, notice) : start;
+        notice = "";
+        if (act == PC_MENU_QUIT) break;
+        if (act == PC_MENU_HOST) {
+            if (pc_lan_host_start(&cfg)) { run_sandbox(win, &cfg); pc_lan_host_stop(); }
+            else { fprintf(stderr, "could not start a local server\n"); notice = "COULD NOT START A GAME HERE: SEE THE LOG"; if (!from_menu) break; }
+        } else if (act == PC_MENU_JOIN) {
+            cfg.lan = 1; run_sandbox(win, &cfg);
+        } else {
+            cfg.lan = 0; snprintf(cfg.server_host, sizeof cfg.server_host, "%s", online_host); cfg.server_port = online_port;
+            if (from_menu) cfg.start_level = PC_LEVEL_CITY;
+            if (run_login_screen(win, win_w, win_h, cfg.iduna_host, cfg.iduna_port, cfg.email, cfg.password)) run_sandbox(win, &cfg);
+        }
+        if (!from_menu || g_quit) break;
+    }
+    SDL_GL_DeleteContext(ctx); SDL_DestroyWindow(win); SDL_Quit();
+#ifdef _WIN32
+    WSACleanup();
 #endif
     return 0;
 }
