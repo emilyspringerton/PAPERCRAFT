@@ -11,6 +11,7 @@
 #include "client.h"
 #include "platform.h"
 #include "../../../packages/common/papercraft_world.h"
+#include "../../../packages/arcade/arc_sim.h"
 #include "../../../packages/common/hud_text.h"
 
 #define ROWS_MAX 16
@@ -23,17 +24,19 @@ enum { ACT_HOST = 1, ACT_JOIN, ACT_ADDRESS, ACT_ONLINE, ACT_QUIT };
 
 static void centered(const char *t, float cx, float y, float s) { pc_draw_string(t, cx - 0.6f * s * (float)strlen(t), y, s); }
 
-static const char *level_name(int level) { return level == PC_LEVEL_CONSTRUCT ? "CONSTRUCT" : "CITY"; }
+static const char *level_name(int level) { return level == PC_LEVEL_ARCADE ? "ARCADE" : level == PC_LEVEL_CONSTRUCT ? "CONSTRUCT" : "CITY"; }
 
 static int build(Row r[ROWS_MAX], const PcLanGame *g, int n) {
     int k = 0;
     memset(r, 0, sizeof(Row) * ROWS_MAX);
-    snprintf(r[k].text, sizeof r[k].text, "PLAY"); snprintf(r[k].sub, sizeof r[k].sub, "A GAME ON THIS MACHINE, OPEN TO THIS NETWORK"); r[k].act = ACT_HOST; r[k++].arg = PC_LEVEL_CONSTRUCT;
-    for (int i = 0; i < n && k < ROWS_MAX - 3; i++) {
+    snprintf(r[k].text, sizeof r[k].text, "ARCADE"); snprintf(r[k].sub, sizeof r[k].sub, "CAPTURE THE FLAG, OPEN TO THIS NETWORK"); r[k].act = ACT_HOST; r[k++].arg = PC_LEVEL_ARCADE;
+    for (int i = 0; i < n && k < 5; i++) {
         snprintf(r[k].text, sizeof r[k].text, "JOIN %s", g[i].info.name);
-        snprintf(r[k].sub, sizeof r[k].sub, "%s  %d/%d  %s", level_name(g[i].info.level_id), g[i].info.players, g[i].info.players_max, g[i].ip);
+        if (g[i].info.level_id == PC_LEVEL_ARCADE) snprintf(r[k].sub, sizeof r[k].sub, "ARCADE ON %s  %d:%d  %d PLAYING", arc_map_name(g[i].info.map), g[i].info.score[0], g[i].info.score[1], g[i].info.players);
+        else snprintf(r[k].sub, sizeof r[k].sub, "%s  %d/%d  %s", level_name(g[i].info.level_id), g[i].info.players, g[i].info.players_max, g[i].ip);
         r[k].act = ACT_JOIN; r[k++].arg = i;
     }
+    snprintf(r[k].text, sizeof r[k].text, "CONSTRUCT"); snprintf(r[k].sub, sizeof r[k].sub, "THE SANDBOX: BUILD, BREAK, LOOK AROUND"); r[k].act = ACT_HOST; r[k++].arg = PC_LEVEL_CONSTRUCT;
     snprintf(r[k].text, sizeof r[k].text, "JOIN BY ADDRESS"); r[k++].act = ACT_ADDRESS;
     snprintf(r[k].text, sizeof r[k].text, "ONLINE"); snprintf(r[k].sub, sizeof r[k].sub, "LOG IN TO THE CITY"); r[k++].act = ACT_ONLINE;
     snprintf(r[k].text, sizeof r[k].text, "QUIT"); r[k++].act = ACT_QUIT;
@@ -101,7 +104,9 @@ int pc_menu(SDL_Window *win, PcCfg *cfg, const char *notice) {
                 else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER) && addr[0]) {
                     char *colon = strchr(addr, ':'); cfg->server_port = colon ? atoi(colon + 1) : 7799; if (colon) *colon = 0;
                     snprintf(cfg->server_host, sizeof cfg->server_host, "%s", addr);
-                    SDL_StopTextInput(); pc_lan_scan_close(); return PC_MENU_JOIN;
+                    SDL_StopTextInput();
+                    if (pc_lan_ask(cfg)) { pc_lan_scan_close(); return PC_MENU_JOIN; }
+                    typing = 0; snprintf(note, sizeof note, "NO GAME ANSWERS AT %s", cfg->server_host);
                 }
                 continue;
             }

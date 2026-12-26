@@ -3,6 +3,7 @@
 #ifndef _WIN32
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <netdb.h>
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -107,6 +108,24 @@ void pc_lan_scan_step(void) {
 }
 int pc_lan_scan_games(PcLanGame out[PC_LAN_GAMES_MAX]) { memcpy(out, g_games, sizeof g_games); return g_games_n; }
 
+int pc_lan_ask(PcCfg *cfg) {
+    struct addrinfo hints, *res = NULL; memset(&hints, 0, sizeof hints); hints.ai_family = AF_INET;
+    if (getaddrinfo(cfg->server_host, NULL, &hints, &res) != 0) return 0;
+    struct sockaddr_in to = *(struct sockaddr_in *)(void *)res->ai_addr; freeaddrinfo(res); to.sin_port = htons((unsigned short)cfg->server_port);
+    const int s = (int)socket(AF_INET, SOCK_DGRAM, 0); int found = 0;
+    if (s < 0) return 0;
+    pc_net_nonblock(s);
+    for (int i = 0; i < 150 && !found; i++) {   /* a second and a half, asking five times */
+        PcHeader q; memset(&q, 0, sizeof q); q.type = PC_PACKET_LAN_QUERY;
+        if (i % 30 == 0) pc_sendto(s, &q, sizeof q, &to, sizeof to);
+        PcLanInfoPacket in; struct sockaddr_in from; socklen_t fl = sizeof from;
+        if ((long)pc_recvfrom(s, &in, sizeof in, &from, &fl) >= (long)sizeof in && in.hdr.type == PC_PACKET_LAN_INFO) { cfg->start_level = in.level_id; found = 1; }
+        SDL_Delay(10);
+    }
+    pc_net_close(s);
+    return found;
+}
+
 /* ---- hosting ------------------------------------------------------------------------------------------------------------------ */
 static SDL_Thread *g_server;
 static char g_args[8][32]; static char *g_argv[9]; static int g_argc;
@@ -115,7 +134,7 @@ static int server_thread(void *unused) { (void)unused; return papercraft_server_
 int pc_lan_host_start(PcCfg *cfg) {
     pc_lan_host_stop();
     g_argc = 0;
-    const char *args[] = { "server", "--lan", "--lan-name", cfg->name, "--level", cfg->start_level == PC_LEVEL_CONSTRUCT ? "construct" : "city" };
+    const char *args[] = { "server", "--lan", "--lan-name", cfg->name, "--level", cfg->start_level == PC_LEVEL_ARCADE ? "arcade" : cfg->start_level == PC_LEVEL_CONSTRUCT ? "construct" : "city" };
     for (size_t i = 0; i < sizeof args / sizeof *args; i++) { snprintf(g_args[g_argc], sizeof g_args[0], "%s", args[i]); g_argv[g_argc] = g_args[g_argc]; g_argc++; }
     g_argv[g_argc] = NULL;
     papercraft_server_expect();

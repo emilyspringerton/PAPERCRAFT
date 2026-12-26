@@ -1,0 +1,40 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+# ARCADE: capture the flag on a rotation of maps. The rules are PARENA (packages/simulation:arcade_rules); this is the world they rule.
+cc_library(
+    name = "arcade_sim",
+    srcs = ["arc_bots.c", "arc_sim.c"],
+    hdrs = ["arc_net.h", "arc_rules.h", "arc_sim.h"],
+    deps = [
+        "//packages/common:common_headers",
+        "//packages/simulation:arcade_rules",
+    ],
+    linkopts = ["-lm"],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "arcade_client",
+    srcs = ["arc_client.c"],
+    hdrs = ["arc_client.h"],
+    deps = [":arcade_sim", "//packages/common:common_headers"],
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "arc_sim_test",
+    srcs = ["arc_sim_test.c"],
+    deps = [":arcade_sim"],
+    copts = ["-UNDEBUG", "-O2"],
+)
+
+# A real server and real clients on loopback, in real time (9 s): alone, so that a busy machine is not taken for a bad network.
+cc_test(
+    name = "arc_net_test",
+    size = "small",
+    srcs = ["arc_net_test.c"],
+    deps = [":arcade_client", "//apps/server:papercraft_server_embed", "//packages/common:common_headers"],
+    copts = ["-UNDEBUG"],
+    linkopts = ["-lpthread"],
+    tags = ["exclusive"],
+)

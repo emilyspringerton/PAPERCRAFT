@@ -1923,6 +1923,16 @@ static void run_sandbox(SDL_Window *win, const PcCfg *cfg) {
 #endif
 }
 
+/* The level a game runs says which of the two clients in here plays it. */
+static void run_level(SDL_Window *win, const PcCfg *cfg, char *note, size_t note_len) {
+    note[0] = 0;
+    if (cfg->start_level != PC_LEVEL_ARCADE) { run_sandbox(win, cfg); return; }
+    unsigned char ticket[PC_TICKET_TOTAL_LEN];
+    g_lan_cfg = cfg->lan ? cfg : NULL;
+    if (!pc_mint_ticket(cfg->iduna_host, cfg->iduna_port, ticket, note, note_len)) return;
+    if (pc_run_arcade(win, cfg, ticket, note, note_len)) g_quit = 1;
+}
+
 int main(int argc, char **argv) {
     /* Real, file-based logging (2026-08-29, founder real-time: "im on windows and i dont have
        eaasy access to command line can you add some logging into the client directory?") --
@@ -1985,17 +1995,17 @@ int main(int argc, char **argv) {
     int start = -1;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        if (strcmp(a, "--host") == 0) { start = PC_MENU_HOST; if (cfg.start_level == PC_LEVEL_CITY) cfg.start_level = PC_LEVEL_CONSTRUCT; continue; }
+        if (strcmp(a, "--host") == 0) { start = PC_MENU_HOST; if (cfg.start_level == PC_LEVEL_CITY) cfg.start_level = PC_LEVEL_ARCADE; continue; }
         if (!v) break;
         i++;
         if (strcmp(a, "--worldapi-host") == 0) cfg.worldapi_host = v;
         else if (strcmp(a, "--worldapi-port") == 0) cfg.worldapi_port = atoi(v);
         else if (strcmp(a, "--server-host") == 0) { snprintf(cfg.server_host, sizeof cfg.server_host, "%s", v); start = PC_MENU_ONLINE; }
         else if (strcmp(a, "--server-port") == 0) cfg.server_port = atoi(v);
-        else if (strcmp(a, "--join") == 0) { snprintf(cfg.server_host, sizeof cfg.server_host, "%s", v); start = PC_MENU_JOIN; cfg.start_level = PC_LEVEL_CONSTRUCT; }
+        else if (strcmp(a, "--join") == 0) { snprintf(cfg.server_host, sizeof cfg.server_host, "%s", v); start = PC_MENU_JOIN; }
         else if (strcmp(a, "--iduna-host") == 0) cfg.iduna_host = v;
         else if (strcmp(a, "--iduna-port") == 0) cfg.iduna_port = atoi(v);
-        else if (strcmp(a, "--level") == 0) cfg.start_level = strcmp(v, "construct") == 0 ? PC_LEVEL_CONSTRUCT : PC_LEVEL_CITY;
+        else if (strcmp(a, "--level") == 0) cfg.start_level = strcmp(v, "arcade") == 0 ? PC_LEVEL_ARCADE : strcmp(v, "construct") == 0 ? PC_LEVEL_CONSTRUCT : PC_LEVEL_CITY;
         else if (strcmp(a, "--email") == 0) { cfg.email = v; start = PC_MENU_ONLINE; }
         else if (strcmp(a, "--password") == 0) cfg.password = v;
         else if (strcmp(a, "--name") == 0) snprintf(cfg.name, sizeof cfg.name, "%s", v);
@@ -2029,21 +2039,23 @@ int main(int argc, char **argv) {
 #endif
     pc_view_update(win, &win_w, &win_h);
 
-    const char *notice = "";
+    const char *notice = ""; char note[128] = "";
     int from_menu = start < 0;
     for (;;) {
         int act = from_menu ? pc_menu(win, &cfg, notice) : start;
         notice = "";
         if (act == PC_MENU_QUIT) break;
         if (act == PC_MENU_HOST) {
-            if (pc_lan_host_start(&cfg)) { run_sandbox(win, &cfg); pc_lan_host_stop(); }
+            if (pc_lan_host_start(&cfg)) { run_level(win, &cfg, note, sizeof note); notice = note; pc_lan_host_stop(); }
             else { fprintf(stderr, "could not start a local server\n"); notice = "COULD NOT START A GAME HERE: SEE THE LOG"; if (!from_menu) break; }
         } else if (act == PC_MENU_JOIN) {
-            cfg.lan = 1; run_sandbox(win, &cfg);
+            cfg.lan = 1;
+            if (!from_menu && !pc_lan_ask(&cfg)) { fprintf(stderr, "no game answers at %s:%d\n", cfg.server_host, cfg.server_port); break; }
+            run_level(win, &cfg, note, sizeof note); notice = note;
         } else {
             cfg.lan = 0; snprintf(cfg.server_host, sizeof cfg.server_host, "%s", online_host); cfg.server_port = online_port;
             if (from_menu) cfg.start_level = PC_LEVEL_CITY;
-            if (run_login_screen(win, win_w, win_h, cfg.iduna_host, cfg.iduna_port, cfg.email, cfg.password)) run_sandbox(win, &cfg);
+            if (run_login_screen(win, win_w, win_h, cfg.iduna_host, cfg.iduna_port, cfg.email, cfg.password)) { run_level(win, &cfg, note, sizeof note); notice = note; }
         }
         if (!from_menu || g_quit) break;
     }

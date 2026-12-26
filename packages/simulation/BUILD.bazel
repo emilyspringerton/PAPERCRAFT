@@ -402,3 +402,12 @@ cc_test(
     deps = [":lan"],
     copts = ["-UNDEBUG"],
 )
+
+# arcade_rules -- everything ARCADE decides: movement, weapons, capture the flag, the maps and their rotation, the bots
+# (stdlib/papercraft/arcade_*_mod.prn). Asked by packages/arcade, on the server and in the client's prediction.
+cc_library(
+    name = "arcade_rules",
+    srcs = ["arcade_bot_mod.c", "arcade_ctf_mod.c", "arcade_map_mod.c", "arcade_move_mod.c", "arcade_weapon_mod.c"],
+    hdrs = ["parena_runtime.h"],
+    visibility = ["//visibility:public"],
+)

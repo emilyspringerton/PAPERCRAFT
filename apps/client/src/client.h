@@ -21,6 +21,9 @@ typedef struct {
 enum { PC_MENU_QUIT, PC_MENU_HOST, PC_MENU_JOIN, PC_MENU_ONLINE };
 int pc_menu(SDL_Window *win, PcCfg *cfg, const char *notice);   /* HOST and JOIN: cfg says which level, or which game */
 
+/* arcade.c: 1 = the window was closed; notice says what went wrong, if something did */
+int pc_run_arcade(SDL_Window *win, const PcCfg *cfg, const unsigned char ticket[PC_TICKET_TOTAL_LEN], char *notice, size_t notice_len);
+
 /* lan.c */
 typedef struct { char ip[16]; int port; PcLanInfoPacket info; unsigned int seen_ms; } PcLanGame;
 #define PC_LAN_GAMES_MAX 8
@@ -28,6 +31,7 @@ void pc_lan_scan_open(void);
 void pc_lan_scan_step(void);               /* once a frame: asks again now and then, takes the answers */
 int  pc_lan_scan_games(PcLanGame out[PC_LAN_GAMES_MAX]);
 void pc_lan_scan_close(void);
+int  pc_lan_ask(PcCfg *cfg);               /* what does the game at cfg->server_host play? sets start_level; 0 = nobody answers */
 int  pc_lan_host_start(PcCfg *cfg);        /* our own server, on a thread; 1 = up, and cfg points at it */
 void pc_lan_host_stop(void);
 void pc_lan_my_address(char out[16]);      /* "" when there is no network */

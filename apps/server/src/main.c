@@ -34,6 +34,7 @@
 #include <dlfcn.h>
 #endif
 #include "embed.h"
+#include "arcade_server.h"
 
 #include "../../../packages/common/http_client.h"
 #include "../../../packages/common/hmac_sha256.h"
@@ -879,14 +880,42 @@ int main(int argc, char **argv) {
     return rc;
 }
 
+static int open_socket(int server_port) {
+    int sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sock < 0) { perror("socket"); return -1; }
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = INADDR_ANY;
+    {
+        int bound = 0, tries = (g_lan && server_port == 0) ? on_papercraft_lan_port_count() : 1;
+        for (int t = 0; t < tries && !bound; t++) {
+            int port = server_port ? server_port : g_lan ? on_papercraft_lan_port(t) : PC_SERVER_PORT;
+            addr.sin_port = htons((unsigned short)port);
+            if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) == 0) { server_port = port; bound = 1; }
+        }
+        if (!bound) { perror("bind"); pc_net_close(sock); return -1; }
+        g_port_bound = server_port;
+        g_game_id = (unsigned int)time(NULL) * 2654435761u ^ now_ms() ^ (unsigned int)server_port;
+    }
+    pc_net_nonblock(sock);
+    return sock;
+}
+
+/* what the ARCADE loop needs from us (arcade_server.h) */
+static int arcade_may_send(const struct sockaddr_in *a) { return !g_lan || on_papercraft_lan_address_allowed(pc_addr_octet(a, 0), pc_addr_octet(a, 1)); }
+static int arcade_lan_info(PcLanInfoPacket *in) { if (!g_lan) return 0; in->game_id = g_game_id; memcpy(in->name, g_lan_name, sizeof in->name); return 1; }
+
 static int server_run(int argc, char **argv) {
     const char *worldapi_host = "localhost";
     int worldapi_port = 7070;
+    int first_map = 0;
     int server_port = 0;   /* 0 = nobody said: PC_SERVER_PORT, or for a LAN game the first free of lan_mod's ports */
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--worldapi-host") == 0 && i + 1 < argc) worldapi_host = argv[++i];
         else if (strcmp(argv[i], "--worldapi-port") == 0 && i + 1 < argc) worldapi_port = atoi(argv[++i]);
         else if (strcmp(argv[i], "--lan") == 0) g_lan = 1;
+        else if (strcmp(argv[i], "--map") == 0 && i + 1 < argc) first_map = atoi(argv[++i]);   /* ARCADE: where the rotation starts */
         else if (strcmp(argv[i], "--lan-name") == 0 && i + 1 < argc) { memset(g_lan_name, 0, sizeof g_lan_name); snprintf(g_lan_name, sizeof g_lan_name, "%s", argv[++i]); }
         else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) server_port = atoi(argv[++i]);
         else if (strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
@@ -896,7 +925,8 @@ static int server_run(int argc, char **argv) {
             const char *lv = argv[++i];
             if (strcmp(lv, "construct") == 0) g_level_id = PC_LEVEL_CONSTRUCT;
             else if (strcmp(lv, "city") == 0) g_level_id = PC_LEVEL_CITY;
-            else { fprintf(stderr, "unknown --level '%s' (city|construct)\n", lv); return 1; }
+            else if (strcmp(lv, "arcade") == 0) g_level_id = PC_LEVEL_ARCADE;
+            else { fprintf(stderr, "unknown --level '%s' (city|construct|arcade)\n", lv); return 1; }
         } else if (strcmp(argv[i], "--world-file") == 0 && i + 1 < argc) {
             strncpy(g_world_objects_path, argv[++i], sizeof(g_world_objects_path) - 1);
             g_world_objects_path[sizeof(g_world_objects_path) - 1] = '\0';
@@ -909,6 +939,22 @@ static int server_run(int argc, char **argv) {
         }
     }
 
+    if (g_level_id == PC_LEVEL_ARCADE) {   /* nothing to load, nothing to save: a match is a match */
+#ifndef PC_SERVER_EMBED
+        signal(SIGINT, handle_shutdown_signal);
+        signal(SIGTERM, handle_shutdown_signal);
+#endif
+        ArcadeServer sv; memset(&sv, 0, sizeof sv);
+        sv.sock = open_socket(server_port);
+        if (sv.sock < 0) return 1;
+        load_ticket_secret();
+        printf("ARCADE on UDP :%d\n", g_port_bound);
+        sv.first_map = first_map < 0 ? 0 : first_map; sv.stop = &g_shutdown_requested; sv.may_send = arcade_may_send; sv.ticket_ok = verify_connect_ticket; sv.lan_info = arcade_lan_info;
+        g_state = PC_SERVER_UP;
+        const int rc = arcade_server_run(&sv);
+        pc_net_close(sv.sock);
+        return rc;
+    }
     if (g_level_id == PC_LEVEL_CONSTRUCT) {
         /* a construct server must not share city saves/objects: the city's carved walls would float over a flat slab */
         if (strcmp(g_save_dir, "var/players") == 0) snprintf(g_save_dir, sizeof(g_save_dir), "var/construct/players");
@@ -1110,24 +1156,9 @@ static int server_run(int argc, char **argv) {
         }
     }
 
-    int sock = socket(AF_INET, SOCK_DGRAM, 0);
-    if (sock < 0) { perror("socket"); return 1; }
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
-    {
-        int bound = 0, tries = (g_lan && server_port == 0) ? on_papercraft_lan_port_count() : 1;
-        for (int t = 0; t < tries && !bound; t++) {
-            int port = server_port ? server_port : g_lan ? on_papercraft_lan_port(t) : PC_SERVER_PORT;
-            addr.sin_port = htons((unsigned short)port);
-            if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) == 0) { server_port = port; bound = 1; }
-        }
-        if (!bound) { perror("bind"); pc_net_close(sock); return 1; }
-        g_port_bound = server_port;
-        g_game_id = (unsigned int)time(NULL) * 2654435761u ^ now_ms() ^ (unsigned int)server_port;
-    }
-    pc_net_nonblock(sock);
+    int sock = open_socket(server_port);
+    if (sock < 0) return 1;
+    server_port = g_port_bound;
 
     printf("Listening on UDP :%d (tick=%dHz)\n", server_port, PC_TICK_HZ);
     load_ticket_secret();

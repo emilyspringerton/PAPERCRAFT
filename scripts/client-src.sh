@@ -4,10 +4,12 @@
 # server is in it). Android adds its own platform files.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 { cat <<'L'
+apps/client/src/arcade.c
 apps/client/src/lan.c
 apps/client/src/main.c
 apps/client/src/menu.c
 apps/client/src/touch.c
+packages/arcade/arc_client.c
 packages/simulation/touch_mod.c
 L
 bash "$here/server-src.sh"; } | sort -u

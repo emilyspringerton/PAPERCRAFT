@@ -182,6 +182,7 @@ static inline int pw_world_ground_height_at(const PwWorld *world, int world_x, i
  * Block ids: 1 = ground, 2 = cube (the client renders geometry only, ids are not read yet). */
 #define PC_LEVEL_CITY      0
 #define PC_LEVEL_CONSTRUCT 1
+#define PC_LEVEL_ARCADE    2   /* not a block world: packages/arcade */
 #define PW_CONSTRUCT_GROUND_Y 64
 
 static inline void pw_world_fill_construct(PwWorld *world) {

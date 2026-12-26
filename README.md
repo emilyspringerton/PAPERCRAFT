@@ -64,14 +64,27 @@ deliberate split, not a compromise — see `NORTHSTAR.md` for the real reasoning
 
 ## Play
 
-Start the client. **PLAY** starts a game on your own machine (the server is inside the client: Linux, Windows and Android alike) and
-puts you in it; it is open to your network, and other copies of PAPERCRAFT there list it as **JOIN**. **JOIN BY ADDRESS** is for when
+Start the client. **ARCADE** is capture the flag, four a side, on three maps in rotation (V0, WASTE 77, DUST): first to three, or
+ahead after six minutes, then the next map. It starts a game on your own machine (the server is inside the client: Linux, Windows and
+Android alike) and puts you in it; it is open to your network, and other copies of PAPERCRAFT there list it as **JOIN**. Bots hold the
+places people do not. **CONSTRUCT** is the sandbox, hosted the same way. **JOIN BY ADDRESS** is for when
 the list stays empty (some guest Wi-Fi keeps its devices apart). No account is needed on a LAN. **ONLINE** is the city, with a login.
 
-From a command line: `--host` (start and play), `--join <address>`, `--name <name>`; `--guest <n>` makes a second client in the same
-folder a different person. A LAN game without a player in it is `papercraft_server --lan --level construct`. LAN games take UDP
+Touch the enemy flag to take it; with it in your hands you cannot shoot, only swing it. Bring it to your own flag, which has to be at
+home. Touch your own flag where it fell to send it back. Keys: WASD, mouse, Space (hold it to float), Ctrl/Shift/C crouch and slide,
+1-5 or the wheel for knife, magnum, AR, shotgun, sniper, right button to aim, R reload, Tab scores, Escape leaves. A gamepad works, and
+on a phone the touch controls do (USE aims the sniper, reloads the rest).
+
+From a command line: `--host` (start and play ARCADE; `--level construct` for the sandbox), `--join <address>`, `--name <name>`; `--guest <n>` makes a second client in the same
+folder a different person. A LAN game without a player in it is `papercraft_server --lan --level arcade` (`--map 0..2`: where the rotation starts), or
+`--level construct`. LAN games take UDP
 7799-7802, whichever is free. A `--lan` server lets in anyone, but only from private addresses (PARENA: `lan_mod.prn`); a server
 without `--lan` still refuses everybody unless `PAPERCRAFT_TICKET_SECRET` is set.
+
+How ARCADE is put together: every rule is a PARENA mod (`arcade_move_mod`, `arcade_weapon_mod`, `arcade_ctf_mod`, `arcade_map_mod`,
+`arcade_bot_mod`), asked by one simulation (`packages/arcade/arc_sim.c`) that the server runs whole and the client runs for its own
+body only, so it can answer a key at once and still agree with the server (`arc_client.c`). Movement, weapons and maps are
+shankpit-460's, as GF has them; the CTF rules are SHANKPIT's CTF-B.
 
 ## Quick start
 
