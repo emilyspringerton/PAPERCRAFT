@@ -2,10 +2,16 @@ load("@rules_cc//cc:defs.bzl", "cc_binary")
 
 cc_binary(
     name = "papercraft_client",
-    srcs = ["src/main.c"],
+    srcs = [
+        "src/main.c",
+        "src/platform.h",
+        "src/touch.c",
+        "src/touch.h",
+    ],
     deps = [
         "//packages/common:common_headers",
         "//packages/simulation:paper_fragment",
+        "//packages/simulation:touch",
     ],
     linkopts = ["-lSDL2", "-lGL", "-lGLU", "-lm"],
     visibility = ["//visibility:public"],

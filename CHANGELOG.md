@@ -1,3 +1,6 @@
+## 2026-12-26
+- feat(android): the native client builds as an Android APK (`android/`, SDL2 + gl4es, arm64), the way SHANKPIT_OG does, and CI puts it in every release as `papercraft-android-arm64.apk`. Touch controls are a PARENA mod (`touch_mod.prn`). The client's HUD is laid out on a 720-high page, so it is readable on a phone. The city is fetched after the login screen, and a failure is shown on the screen instead of closing the window. `scripts/client-src.sh` is the one source list for every non-Bazel build; `scripts/gen-mods.sh` regenerates mods and has `--check`. Not run on a device yet.
+
 ## 2026-08-30
 - New docs/NORTHSTAR_EMILYOS_UI.md: real scoping pass bringing EmilyOS's own UX (tmux x i3 hybrid, EGSHELL, double-click-speed contract) into PAPERCRAFT as an in-game UI layer -- per-account workspaces, notes mod (real, this pass), bash mod (scoped, deferred pending real security design). New packages/simulation/notes_mod.c + notes_mod_test.c, 8 assertions pass. (sess-20260825-1938-f6bd411e)
 - New docs/NORTHSTAR_WEB_CLIENT.md -- real scoping pass for a native TS+WebGL browser client (no Emscripten), WebRTC DataChannel bridge, no code yet (sess-20260825-1938-f6bd411e)

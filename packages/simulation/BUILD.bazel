@@ -372,3 +372,18 @@ cc_test(
     srcs = ["explosion_mod_test.c"],
     deps = [":explosion", ":parena_runtime"],
 )
+
+# touch -- what a finger on the glass means (stdlib/papercraft/touch_mod.prn), for apps/client/src/touch.c.
+cc_library(
+    name = "touch",
+    srcs = ["touch_mod.c"],
+    hdrs = ["parena_runtime.h"],
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "touch_mod_test",
+    srcs = ["touch_mod_test.c"],
+    deps = [":touch"],
+    copts = ["-UNDEBUG"],
+)

@@ -122,13 +122,19 @@ Place/inspect real world objects offline:
 ./bazel-bin/apps/mapeditor/mapeditor remove <index>
 ```
 
+## Android
+
+The native client is also an Android app: every release carries `papercraft-android-arm64.apk` (sideload it). It is the same C
+source as the desktop client, through SDL2 and gl4es, with touch controls decided by a PARENA mod. Build, signing and status:
+[`android/README.md`](android/README.md). Not yet run on a device.
+
 ## Prebuilt client + map editor (Linux / Windows)
 
 `.github/workflows/ci.yml` builds `apps/client` and `apps/mapeditor` for Linux and Windows on
 every push, gated behind `bazel test //...` passing first, and cuts a real GitHub Release on
 every push to `main` (auto-bumped MINOR version, no `--prerelease` — a real release track,
 matching SHANKPIT's/PITVIPER's own "auto release non pre release" precedent) — grab
-`papercraft-linux-x86_64.tar.gz` / `papercraft-windows-x86_64.zip` from the repo's own
+`papercraft-linux-x86_64.tar.gz` / `papercraft-windows-x86_64.zip` (or the Android APK, above) from the repo's own
 **Releases** page (each self-contained: the platform's own SDL2 runtime lib is bundled alongside
 the binaries, a `PLAY` launcher script/batch file included) instead of building from source. Only
 `apps/client`/`apps/mapeditor` ship this way — `apps/server` is Linux-only by design (it runs on

@@ -126,7 +126,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gcc apps/client/src/main.c packages/simulation/paper_fragment_mod.c \
+          gcc $(scripts/client-src.sh) \
             -o papercraft_client_linux \
             -O2 \
             -I. -Ipackages/common -Ipackages/simulation \
@@ -199,7 +199,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          x86_64-w64-mingw32-gcc apps/client/src/main.c packages/simulation/paper_fragment_mod.c \
+          x86_64-w64-mingw32-gcc $(scripts/client-src.sh) \
             -o papercraft_client.exe \
             -O2 -static-libgcc \
             -I./sdl2_mingw/include \
@@ -253,6 +253,81 @@ jobs:
           path: PAPERCRAFT_Windows/
           if-no-files-found: error
 
+  # The same C client as an Android app (android/, SDL2 + gl4es, arm64) -- SHANKPIT_OG's recipe. Its APK ships in the same
+  # release as the desktop zips. The APK is signed with the PAPERCRAFT_ANDROID_* secrets when they exist, else with a debug key
+  # made on the spot (it installs by sideload, but an update from another build then needs an uninstall first).
+  build_android:
+    name: 🤖 Build Android APK
+    runs-on: ubuntu-latest
+    needs: [test]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK + NDK + Gradle (pinned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -sSfL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/clt.zip" \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q "$RUNNER_TEMP/clt.zip" -d "$SDK/cmdline-tools"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-34" "build-tools;34.0.0" "platform-tools" "ndk;26.3.11579264" "cmake;3.22.1" >/dev/null
+          { echo "ANDROID_SDK_ROOT=$SDK"; echo "ANDROID_HOME=$SDK"; } >> "$GITHUB_ENV"
+          curl -sSfL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/gradle.zip" \
+            https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.7/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch SDL2 + gl4es (pinned)
+        run: android/scripts/fetch_deps.sh
+
+      - name: Build the APK
+        working-directory: android
+        shell: bash
+        env:
+          PAPERCRAFT_ANDROID_VERSION_CODE: ${{ github.run_number }}
+          PAPERCRAFT_ANDROID_VERSION_NAME: build-${{ github.run_number }}
+          KEYSTORE_B64: ${{ secrets.PAPERCRAFT_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PW: ${{ secrets.PAPERCRAFT_ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.PAPERCRAFT_ANDROID_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.PAPERCRAFT_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/papercraft-release.keystore"
+            export PAPERCRAFT_ANDROID_KEYSTORE="$RUNNER_TEMP/papercraft-release.keystore"
+            export PAPERCRAFT_ANDROID_KEYSTORE_PASSWORD="$KEYSTORE_PW"
+            export PAPERCRAFT_ANDROID_KEY_ALIAS="$KEYSTORE_ALIAS"
+            export PAPERCRAFT_ANDROID_KEY_PASSWORD="$KEY_PW"
+          fi
+          gradle --no-daemon assembleRelease
+
+      - name: Verify the APK (native client inside, signed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(ls android/app/build/outputs/apk/release/*.apk | head -1)"
+          for so in libmain libSDL2 libGL; do unzip -l "$APK" | grep "lib/arm64-v8a/$so.so"; done
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK"
+          mkdir -p dist && cp "$APK" dist/papercraft-android-arm64.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: papercraft-android-${{ github.run_number }}-${{ github.sha }}
+          path: dist/papercraft-android-arm64.apk
+          if-no-files-found: error
+
   # Founder real-time: "ensure all our core repos have auto release non pre release" -- same exact
   # pattern PITVIPER's own ci.yml / SHANKPIT's own release.yml already established (2026-08-21,
   # "whenever a build passes release it as a minor version" -> "like a . bump" -> "i will handle
@@ -265,7 +340,7 @@ jobs:
   release:
     name: 🚀 Tag & Release
     runs-on: ubuntu-latest
-    needs: [build_linux, build_windows]
+    needs: [build_linux, build_windows, build_android]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     permissions:
       contents: write
@@ -289,12 +364,19 @@ jobs:
           name: papercraft-windows-${{ github.run_number }}-${{ github.sha }}
           path: dist/windows
 
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: papercraft-android-${{ github.run_number }}-${{ github.sha }}
+          path: dist/android
+
       - name: Package release assets
         run: |
           set -euo pipefail
           chmod +x dist/linux/papercraft_client_linux dist/linux/mapeditor_linux dist/linux/PLAY.sh
           (cd dist/linux && tar -czf ../../papercraft-linux-x86_64.tar.gz .)
           (cd dist/windows && zip -r ../../papercraft-windows-x86_64.zip .)
+          cp dist/android/papercraft-android-arm64.apk .
 
       - name: Compute next minor version
         id: version
@@ -324,5 +406,6 @@ jobs:
           gh release create "$NEXT_VERSION" \
             papercraft-linux-x86_64.tar.gz \
             papercraft-windows-x86_64.zip \
+            papercraft-android-arm64.apk \
             --title "$NEXT_VERSION" \
             --generate-notes

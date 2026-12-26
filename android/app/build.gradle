@@ -1,0 +1,46 @@
+plugins { id 'com.android.application' }
+
+def vCode = (System.getenv('PAPERCRAFT_ANDROID_VERSION_CODE') ?: '1') as int
+def vName = System.getenv('PAPERCRAFT_ANDROID_VERSION_NAME') ?: '0.0.1'
+
+android {
+    namespace 'industrial.einhorn.papercraft'
+    compileSdk 34
+    ndkVersion '26.3.11579264'
+
+    defaultConfig {
+        applicationId 'industrial.einhorn.papercraft'
+        minSdk 26
+        targetSdk 34
+        versionCode vCode
+        versionName vName
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_static'; targets 'main' } }
+    }
+
+    externalNativeBuild { cmake { path file('../CMakeLists.txt'); version '3.22.1' } }
+
+    // SDL2's own Android glue (SDLActivity & co) is the only Java in the APK; none of it is ours.
+    sourceSets.main.java.srcDirs += file('../third_party/SDL2/android-project/app/src/main/java')
+
+    signingConfigs {
+        release {
+            def ks = System.getenv('PAPERCRAFT_ANDROID_KEYSTORE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('PAPERCRAFT_ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('PAPERCRAFT_ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('PAPERCRAFT_ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            // no keystore -> a debug key: it installs by sideload, but every build machine's debug key is different
+            signingConfig System.getenv('PAPERCRAFT_ANDROID_KEYSTORE') ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    packagingOptions { jniLibs { useLegacyPackaging = true } }
+    lint { abortOnError false; checkReleaseBuilds false }
+}
